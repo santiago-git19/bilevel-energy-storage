@@ -1,0 +1,29 @@
+# Data & Checkpoints
+data/raw/
+data/processed/*.csv
+checkpoints/
+*.pt
+*.pth
+
+# Python & Tooling Caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments & Secrets
+.venv/
+venv/
+.env
+*.key
+
+# LaTeX Build Artifacts
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.toc
+pdf_pages/

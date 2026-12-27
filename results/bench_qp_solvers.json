@@ -1,0 +1,53 @@
+{
+  "gpu_name": "NVIDIA GeForce RTX 2080 SUPER",
+  "osqp_version": "1.1.3",
+  "cvxpy_version": "1.7.5",
+  "qpth_version": "0.0.18",
+  "batch_size": 64,
+  "n_batches_per_epoch": 14,
+  "n_samples_per_epoch": 896,
+  "agreement_vs_qpth": {
+    "max_u_diff": 4.098830909884858e-08,
+    "max_grad_diff": 1.3731401358129357e-06,
+    "frobenius_rel_grad_diff": 2.5495534309458988e-05
+  },
+  "osqp_kkt": {
+    "measured_batches_per_rep": 14,
+    "fwd_epoch_s_mean": 0.19221298000775278,
+    "bwd_epoch_s_mean": 0.1985650199931115,
+    "total_epoch_s_mean": 0.39077800000086427,
+    "total_epoch_s_std": 0.023987128099970705,
+    "total_batch_ms_mean": 27.91271428577602,
+    "peak_vram_mb": 0.0
+  },
+  "qpth_cpu": {
+    "measured_batches_per_rep": 14,
+    "fwd_epoch_s_mean": 0.8019678999437019,
+    "bwd_epoch_s_mean": 0.056443999893963336,
+    "total_epoch_s_mean": 0.8584118998376653,
+    "total_epoch_s_std": 0.02350897119692409,
+    "total_batch_ms_mean": 61.31513570269038,
+    "peak_vram_mb": 0.0
+  },
+  "qpth_cuda": {
+    "measured_batches_per_rep": 14,
+    "fwd_epoch_s_mean": 1.0817626199917867,
+    "bwd_epoch_s_mean": 0.052710779919289054,
+    "total_epoch_s_mean": 1.1344733999110759,
+    "total_epoch_s_std": 0.05989283513095957,
+    "total_batch_ms_mean": 81.03381427936256,
+    "peak_vram_mb": 32.58154296875
+  },
+  "cvxpy_naive": {
+    "measured_batches_per_rep": 14,
+    "fwd_epoch_s_mean": 2.443273219978437,
+    "bwd_epoch_s_mean": 0.2063085399568081,
+    "total_epoch_s_mean": 2.649581759935245,
+    "total_epoch_s_std": 0.004283701442307295,
+    "total_batch_ms_mean": 189.25583999537463,
+    "peak_vram_mb": 0.0
+  },
+  "speedup_osqp_vs_qpth_cpu": 2.1966740702797156,
+  "speedup_osqp_vs_qpth_cuda": 2.9031148117564625,
+  "speedup_osqp_vs_cvxpy_naive": 6.780273607852502
+}

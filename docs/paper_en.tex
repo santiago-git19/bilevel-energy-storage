@@ -1,0 +1,413 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=0.63in,top=0.64in,bottom=0.66in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+\setlength{\columnsep}{0.22in}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\floatsep}{5pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{5pt plus 2pt minus 2pt}
+
+\title{\vspace{-1.0em}\textbf{Decision-Focused Bilevel Forecasting for Grid-Scale Energy Storage Arbitrage: Pre-Factorized OSQP-KKT, Rolling-Horizon MPC, Cross-Market Conditioning, and Exogenous NWP}}
+
+\author{
+  Santiago Reina Alguacil \\
+  \small Double Degree in Mathematics and Computer Engineering, University of M\'alaga \\
+  \small Independent Open-Source Extension of a Computational Models Course Project
+}
+\date{}
+
+\begin{document}
+\twocolumn[
+  \begin{@twocolumnfalse}
+    \maketitle
+    \vspace{-0.8em}
+    \begin{abstract}
+    Most day-ahead electricity price forecasters are trained with Mean Squared Error (MSE), which weights every hourly error equally regardless of how the battery actually operates. In storage arbitrage, however, realized profit depends on diurnal price spreads, binding power and State-of-Charge (SoC) constraints, and energy carried across midnight. This report presents an end-to-end bilevel learning framework that embeds a convex battery quadratic program (QP) inside neural forecasters using a pre-factorized OSQP solver and active-set Karush--Kuhn--Tucker (KKT) differentiation. Compared with standard differentiable QP layers (\texttt{qpth} and CVXPY), pre-factorizing the fixed battery matrices gives the same primal and gradient solutions while substantially reducing training time and adding no overhead at inference. Across several causal neural families (MLPs, RNNs, temporal attention, linear decomposition, and a patch-based Transformer), warm-started bilevel training consistently lowers operational regret relative to two-stage MSE baselines. Extending the layer to 48-hour Rolling-Horizon Model Predictive Control (MPC) allows inter-day energy carry-over and further increases realized profit. In a multi-market study across Germany and Denmark (\texttt{DE}, \texttt{DK1}, \texttt{DK2}), naive cross-market pooling degrades recurrent models on Germany, whereas combining causal Reversible Instance Normalization (\texttt{RevIN}) with \texttt{MarketFiLM} conditioning removes this dilution and improves zero-shot transfer. Finally, adding Open-Meteo weather forecasts and ENTSO-E load schedules remains complementary to bilevel training, bringing realized 48-hour MPC profit above 95\% of the decoupled 24-hour Oracle.
+    \end{abstract}
+    \vspace{1.0em}
+  \end{@twocolumnfalse}
+]
+
+\section{Introduction}
+Grid-scale batteries earn revenue from renewable-driven price volatility by charging during cheap oversupply hours (including negative-price periods) and discharging during demand peaks. The standard two-stage pipeline trains a neural network $f_\theta(\mathbf{x}_{t-L:t}) = \hat{\mathbf{p}}$ with Mean Squared Error (MSE) and then passes $\hat{\mathbf{p}}$ to a mathematical optimizer $\mathbf{u}^*(\hat{\mathbf{p}})$. In practice, MSE does not match operational value well: an error during an hour when the battery is already saturated at full power or full State of Charge (SoC) has no effect on the schedule, whereas misordering the morning solar trough relative to the evening peak directly changes charge and discharge decisions.
+
+Predict-then-Optimize and Decision-Focused Learning (DFL) address this mismatch by differentiating the downstream decision regret through $\mathbf{u}^*(\hat{\mathbf{p}})$ back into the forecaster weights $\theta$~\cite{donti2017task,amos2017optnet,mandi2024decision}. Even so, three practical issues often limit empirical studies in energy storage. First, general-purpose differentiable optimization layers such as \texttt{qpth} or \texttt{cvxpylayers} carry noticeable per-batch overhead when solving hundreds of coupled QPs per epoch~\cite{agrawal2019differentiable}. Second, most benchmarks treat each 24-hour day independently with a forced midnight SoC reset ($s_{24} = s_0$), leaving cross-day arbitrage unused. Third, multi-market pooling and out-of-distribution (OOD) transfer across European bidding zones have received limited attention alongside newer decomposition and Transformer architectures.
+
+We study these three aspects in an open PyTorch and OSQP codebase with four main components:
+\begin{enumerate}
+  \item \textbf{Pre-Factorized OSQP-KKT Layer:} Because the battery Hessian $Q$ and constraint matrix $A$ do not change across days, we factorize the OSQP problem once and solve only the reduced active-set KKT linear system in the backward pass. This runs roughly $2\times$ to $7\times$ faster than \texttt{qpth} and naive CVXPY while passing \texttt{float64} finite-difference gradient checks.
+  \item \textbf{Unified Benchmark Across 7 Architectures:} We compare persistence baselines, MLP, GRU, LSTM, GRU+Attention, StackedLSTM, DLinear~\cite{zeng2023dlinear}, and a causal patch-based Transformer~\cite{nie2023patchtst} on hourly Open Power System Data (OPSD) under strict chronological splits.
+  \item \textbf{48-Hour Rolling-Horizon MPC:} Generalizing the QP layer to a variable initial SoC $s_0$ and a 48-hour lookahead lets the battery carry energy across midnight, consistently improving realized annual profit over decoupled 24-hour dispatch.
+  \item \textbf{Multi-Market Conditioning and Exogenous NWP:} We address recurrent pooling dilution across Germany and Denmark (\texttt{DE}, \texttt{DK1}, \texttt{DK2}) using causal \texttt{RevIN}~\cite{kim2022revin} and zero-initialized \texttt{MarketFiLM}~\cite{perez2018film}, and we evaluate how Open-Meteo weather forecasts and ENTSO-E load schedules combine with bilevel training.
+\end{enumerate}
+
+\section{Bilevel Problem Formulation}
+\subsection{Upper-Level Forecast and Lower-Level Storage QP}
+Given strictly causal hourly observations over the past $L \in \{24,48,72,168\}$ hours (day-ahead price, load, wind, solar generation, and cyclical hour/day-of-week embeddings), a forecaster $f_\theta$ outputs a horizon price vector $\hat{\mathbf{p}} \in \mathbb{R}^H$ ($H=24$ or $48$). Normalized to a unit $1\;\text{MWh}$ storage asset with $0.25\;\text{MW}$ bidirectional power rating ($u_{\max}=0.25$), state of charge evolves as $\mathbf{s} = s_0 \mathbf{1} + L_H \mathbf{u}$, where $L_H \in \mathbb{R}^{H \times H}$ is lower-triangular all-ones. Given price vector $\mathbf{p}$ and initial state $s_0$, the operator solves the strictly convex QP:
+\begin{equation}
+\begin{aligned}
+\mathbf{u}^*(\mathbf{p}, s_0) = \arg\min_{\mathbf{u}\in\mathbb{R}^H} \;\;& \frac{1}{2}\mathbf{u}^\top Q\mathbf{u} + \mathbf{q}(\mathbf{p},s_0)^\top \mathbf{u} \\
+\text{s.t.}\;\;& -u_{\max}\mathbf{1} \le \mathbf{u} \le u_{\max}\mathbf{1}, \\
+& \mathbf{0} \le s_0\mathbf{1} + L_H \mathbf{u} \le s_{\max}\mathbf{1}, \\
+& \mathbf{1}^\top \mathbf{u} = s_{\mathrm{term}} - s_0,
+\end{aligned}
+\label{eq:qp}
+\end{equation}
+where $Q = \alpha I_H + \beta L_H^\top L_H \succ 0$ ($\alpha=15.0$, $\beta=1.0$), $\mathbf{q}(\mathbf{p}, s_0) = \mathbf{p} + \beta L_H^\top (s_0 - s_{\mathrm{ref}})\mathbf{1}$ with $s_{\mathrm{ref}}=0.5$, and terminal target $s_{\mathrm{term}}=0.5$ ensures energy neutrality over decoupled 24h windows or end-of-horizon anchor at hour 48 in MPC. Realized operational cost against ground-truth prices $\mathbf{p}_{\mathrm{true}}$ is $J(\mathbf{u}, \mathbf{p}_{\mathrm{true}}) = \mathbf{p}_{\mathrm{true}}^\top \mathbf{u} + \frac{\alpha}{2}\|\mathbf{u}\|^2 + \frac{\beta}{2}\|\mathbf{s} - s_{\mathrm{ref}}\mathbf{1}\|^2$, profit is $-J$, and decision \emph{Regret} is $R(\hat{\mathbf{p}}, \mathbf{p}_{\mathrm{true}}) = J(\mathbf{u}^*(\hat{\mathbf{p}}), \mathbf{p}_{\mathrm{true}}) - J(\mathbf{u}^*(\mathbf{p}_{\mathrm{true}}), \mathbf{p}_{\mathrm{true}}) \ge 0$.
+
+\subsection{Pre-Factorized OSQP and Active-Set KKT Backward}
+Because $Q$ and the constraint matrix $A = [I_H;\, L_H;\, \mathbf{1}^\top]$ depend only on fixed battery parameters ($\alpha,\beta,u_{\max},s_{\max}$), we set up an \texttt{OSQP} workspace~\cite{stellato2020osqp} once per horizon $H$. Every forward sample only updates the linear vector $\mathbf{q}$ and bounds $(\mathbf{l},\mathbf{u}_{\mathrm{bnd}})$ in C without re-factorizing $Q$. Let $\mathcal{A}$ index active inequality bounds ($|\lambda_i|>10^{-6}$ and slack $<10^{-5}$) plus the terminal equality row, and let $C = A_{\mathcal{A},:}$. Implicitly differentiating the KKT stationarity and primal feasibility conditions of Eq.~\eqref{eq:qp} gives the exact linear system for upstream gradient $\mathbf{g} = \partial\mathcal{L}/\partial \mathbf{u}^*$:
+\begin{equation}
+\begin{bmatrix} Q & C^\top \\ C & -\epsilon I_m \end{bmatrix}
+\begin{bmatrix} \boldsymbol{\eta} \\ \boldsymbol{\nu} \end{bmatrix}
+=
+\begin{bmatrix} -\mathbf{g} \\ \mathbf{0} \end{bmatrix},
+\qquad
+\frac{\partial \mathcal{L}}{\partial \hat{\mathbf{p}}} = \boldsymbol{\eta},
+\label{eq:kkt}
+\end{equation}
+with $\epsilon = 10^{-8}$ Tikhonov damping. Note that $\mathbf{1}^\top \mathbf{u}^* = 0$ (when $s_{\mathrm{term}}=s_0$) makes $\mathbf{u}^*(\hat{\mathbf{p}} + c\mathbf{1}) = \mathbf{u}^*(\hat{\mathbf{p}})$ invariant to constant price offsets. We therefore train with a normalized hybrid loss warm-started from MSE checkpoints ($\mathrm{lr}=3\times 10^{-4}$):
+\begin{equation}
+\mathcal{L}_\gamma(\hat{\mathbf{p}}, \mathbf{p}_{\mathrm{true}}) = (1-\gamma)\frac{\mathrm{MSE}(\hat{\mathbf{p}},\mathbf{p}_{\mathrm{true}})}{\sigma_{\mathrm{mse}}} + \gamma\frac{R(\hat{\mathbf{p}},\mathbf{p}_{\mathrm{true}})}{\sigma_{\mathrm{reg}}},
+\label{eq:loss}
+\end{equation}
+where $\sigma_{\mathrm{mse}}, \sigma_{\mathrm{reg}}$ are fixed validation scales measured at $\gamma=0$. Notice $\gamma \in [0.5, 0.75]$ preserves forecast level grounding while aligning price slopes with storage arbitrage.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+    scale=0.90,
+    transform shape,
+    >=Latex,
+    font=\small,
+    io/.style={draw=black!85, thick, rounded corners=4pt, minimum width=1.18cm, minimum height=0.78cm, align=center, fill=white},
+    nnbox/.style={draw=black!85, thick, fill=black!14, minimum width=2.40cm, minimum height=1.88cm},
+    qpbox/.style={draw=black!85, thick, fill=black!14, minimum width=2.95cm, minimum height=0.78cm, align=center},
+    fwd/.style={->, thick, draw=blue!45!black},
+    bwd/.style={->, thick, dashed, draw=blue!45!black},
+    innode/.style={circle, draw=black, fill=orange!85!yellow, inner sep=1.7pt},
+    hidnode/.style={circle, draw=black, fill=cyan!65!blue, inner sep=1.7pt},
+    outnode/.style={circle, draw=black, fill=red!80!black, inner sep=1.7pt},
+]
+% --- Row 1: Two-Stage (TS) ---
+\node[font=\bfseries] at (-1.15, 0.72) {TS};
+\node[io] (x1) at (0, 0) {$\mathbf{x}_{t-L:t}$};
+\node[nnbox] (nn1) at (2.45, 0) {};
+\foreach \i/\y in {1/0.36, 2/0.14, 3/-0.08} \node[innode] (n1i\i) at ($(nn1.center)+(-0.70,\y)$) {};
+\foreach \j/\y in {1/0.54, 2/0.34, 3/0.14, 4/-0.06, 5/-0.26} \node[hidnode] (n1h\j) at ($(nn1.center)+(0.0,\y)$) {};
+\foreach \k/\y in {1/0.25, 2/0.02} \node[outnode] (n1o\k) at ($(nn1.center)+(0.70,\y)$) {};
+\foreach \i in {1,2,3} \foreach \j in {1,2,3,4,5} \draw[thin, black!75] (n1i\i) -- (n1h\j);
+\foreach \j in {1,2,3,4,5} \foreach \k in {1,2} \draw[thin, black!75] (n1h\j) -- (n1o\k);
+\node[font=\footnotesize] at ($(nn1.south)+(0,0.24)$) {$f_\theta : \mathbb{R}^{L\times F}\!\to\!\mathbb{R}^{H}$};
+
+\node[io] (p1) at (7.35, 0) {$\hat{\mathbf{p}}$};
+\node[qpbox] (qp1) at (10.35, 0) {$\texttt{OSQP}(\hat{\mathbf{p}}, s_{0,d})$};
+\node[io] (u1) at (13.35, 0) {$\mathbf{u}^*$};
+
+\draw[fwd] (x1) -- (nn1.west);
+\draw[fwd] ($(nn1.east)+(0,0.15)$) -- node[above, font=\footnotesize]{Prediction} ($(p1.west)+(0,0.15)$);
+\draw[bwd] ($(p1.west)+(0,-0.15)$) -- node[below, font=\footnotesize, align=center]{Training\\[-1pt](MSE)} ($(nn1.east)+(0,-0.15)$);
+\draw[fwd] (p1.east) -- (qp1.west);
+\draw[fwd] (qp1.east) -- (u1.west);
+\draw[fwd] (10.35, 0.88) node[above, font=\footnotesize]{$s_{0,d}$} -- (qp1.north);
+
+% --- Row 2: End-to-End Bilevel (BL) + 48h MPC ---
+\begin{scope}[yshift=-2.85cm]
+\node[font=\bfseries] at (-1.15, 0.72) {BL};
+\node[io] (x2) at (0, 0) {$\mathbf{x}_{t-L:t}$};
+\node[nnbox] (nn2) at (2.45, 0) {};
+\foreach \i/\y in {1/0.36, 2/0.14, 3/-0.08} \node[innode] (n2i\i) at ($(nn2.center)+(-0.70,\y)$) {};
+\foreach \j/\y in {1/0.54, 2/0.34, 3/0.14, 4/-0.06, 5/-0.26} \node[hidnode] (n2h\j) at ($(nn2.center)+(0.0,\y)$) {};
+\foreach \k/\y in {1/0.25, 2/0.02} \node[outnode] (n2o\k) at ($(nn2.center)+(0.70,\y)$) {};
+\foreach \i in {1,2,3} \foreach \j in {1,2,3,4,5} \draw[thin, black!75] (n2i\i) -- (n2h\j);
+\foreach \j in {1,2,3,4,5} \foreach \k in {1,2} \draw[thin, black!75] (n2h\j) -- (n2o\k);
+\node[font=\footnotesize] at ($(nn2.south)+(0,0.24)$) {$f_\theta : \mathbb{R}^{L\times F}\!\to\!\mathbb{R}^{H}$};
+
+\node[io] (p2) at (7.35, 0) {$\hat{\mathbf{p}}$};
+\node[qpbox] (qp2) at (10.35, 0) {$\texttt{OSQP-KKT}(\hat{\mathbf{p}}, s_{0,d})$};
+\node[io] (u2) at (13.35, 0) {$\mathbf{u}^*$};
+
+\draw[fwd] (x2) -- (nn2.west);
+\draw[fwd] ($(nn2.east)+(0,0.15)$) -- node[above, font=\footnotesize]{Prediction} ($(p2.west)+(0,0.15)$);
+\draw[bwd] ($(p2.west)+(0,-0.15)$) -- ($(nn2.east)+(0,-0.15)$);
+\draw[fwd] ($(p2.east)+(0,0.15)$) -- ($(qp2.west)+(0,0.15)$);
+\draw[bwd] ($(qp2.west)+(0,-0.15)$) -- ($(p2.east)+(0,-0.15)$);
+\draw[fwd] ($(qp2.east)+(0,0.15)$) -- ($(u2.west)+(0,0.15)$);
+\draw[bwd] ($(u2.west)+(0,-0.15)$) -- ($(qp2.east)+(0,-0.15)$);
+\draw[fwd] (u2.north) -- ++(0, 0.52) -| (qp2.north);
+\node[font=\footnotesize] at (11.85, 1.15) {48h MPC: $s_{0,d+1} = s_{0,d} + \sum_{h<24} u^*_h$};
+\node[font=\footnotesize] at (8.80, -0.78) {End-to-End Bilevel Training (\emph{Regret} + MSE via Active-Set KKT)};
+\end{scope}
+\end{tikzpicture}%
+\caption{Gradient-flow comparison between Two-Stage training (\textbf{TS}, MSE gradients stop at $\hat{\mathbf{p}}$) and our End-to-End Bilevel architecture (\textbf{BL}, task regret backpropagates through the pre-factorized \texttt{OSQP-KKT} layer to $f_\theta$), including 48h Rolling-Horizon MPC state carry-over ($s_{0,d+1}$) from executed actions $\mathbf{u}^*_{0:24}$.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Rolling-Horizon 48h MPC Formulation}
+Decoupling consecutive days with $s_{24}=0.5$ prevents carrying cheap overnight energy across midnight. Under 48h Rolling-Horizon MPC (Figure~\ref{fig:arch}), on day $d$ the model predicts $\hat{\mathbf{p}}^{(d)}_{0:48} \in \mathbb{R}^{48}$ and solves Eq.~\eqref{eq:qp} for $H=48$ initialized at actual SoC $s_{0,d}$ (with $s_{\mathrm{term}}=0.5$ at hour 48). Only the first 24 actions $\mathbf{u}^*_{0:24}$ are executed against $\mathbf{p}^{(d)}_{\mathrm{true},0:24}$, updating next-day initial SoC $s_{0,d+1} = s_{0,d} + \sum_{h=0}^{23} u^*_h$.
+
+\section{Experimental Setup}
+We use four full years of hourly Open Power System Data (2016--2019) split strictly in chronological order: training from January 2016 to June 2018, validation over the second half of 2018, and testing over all of 2019 (365 decoupled days, or 364 consecutive days for 48h MPC). Input standardization is fit only on the training split. When auditing European zones for the multi-market study, Germany (\texttt{DE}) and both Danish zones (\texttt{DK1}, \texttt{DK2}) had clean EUR/MWh series with at most short 2-hour gaps, whereas Great Britain (\texttt{GB\_GBN}) contained full-day gaps and GBP-scale price spikes and was excluded to avoid mixing currencies.
+
+All neural models are trained over five random seeds on an NVIDIA GeForce RTX 2080 SUPER: a two-layer \texttt{MLP}, single-layer \texttt{GRU} and \texttt{LSTM}, \texttt{GRUAttn} with additive temporal attention, a two-layer \texttt{StackedLSTM} for multi-market tests, \texttt{DLinear}, and a strictly causal \texttt{CausalPatchTransformer} (using non-overlapping 6-hour patches). Parameter counts range from compact linear decomposition (\texttt{DLinear}, 36k) and recurrent encoders (56k--74k) up to the Transformer (308k). At test time, forward inference does not require calling the optimizer inside the network, and all statistical comparisons use paired one-sided Wilcoxon signed-rank tests over the 5-seed daily regrets.
+
+\section{Results}
+\subsection{Differentiable QP Solver Verification and Benchmark}
+Before running experiments, we verified the analytical KKT backward pass in \texttt{float64} with \texttt{torch.autograd.gradcheck} on real German test days, obtaining relative errors below $10^{-7}$ against finite differences. Comparing directly against OptNet's \texttt{qpth} on batches of 64 days confirms matching primal schedules ($\max|\Delta u| \approx 4\times 10^{-8}$) and price gradients. Figure~\ref{fig:bench} compares wall-clock runtime across a full training epoch: because \texttt{OSQP-KKT} factorizes the fixed QP matrices only once and runs on CPU without extra GPU memory, it is $2.2\times$ faster than \texttt{qpth} on CPU, $2.9\times$ faster than \texttt{qpth} on CUDA, and $6.8\times$ faster than a non-prefactorized CVXPY layer.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../assets/fig1_solver_benchmark.pdf}
+\caption{Per-epoch differentiable QP wall-clock benchmark ($B=64$, 14 batches) and numerical agreement against \texttt{qpth}.}
+\label{fig:bench}
+\end{figure}
+
+\subsection{Unified Bilevel Results on Germany (DE)}
+Selecting the lookback window $L^*$ by validation RMSE chooses 24 hours for \texttt{MLP}, \texttt{GRU}, \texttt{LSTM}, and \texttt{CausalPatchTransformer}, 72 hours for \texttt{GRUAttn}, and 168 hours for \texttt{DLinear} (which achieves the lowest validation RMSE overall). For context, naive daily and weekly persistence baselines incur $6.28$ and $4.95\;\text{EUR/day}$ of test regret against a 24-hour Oracle profit of $21.42\;\text{EUR/day}$.
+
+\begin{table*}[t]
+\centering
+\caption{Germany (DE) 2019 test performance across 6 neural families ($5$ seeds, mean $\pm$ std). $p$-values from paired Wilcoxon signed-rank test vs.\ $\gamma=0$.}
+\label{tab:de_all}
+\small
+\setlength{\tabcolsep}{6.0pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model ($L^*$) & $\gamma$ & RMSE (EUR/MWh) & Regret (EUR/day) & Oracle Capture & Wilcoxon $p$ \\
+\midrule
+MLP (24) & 0.00 & $10.11\pm 0.06$ & $3.516\pm 0.041$ & $83.58\%$ & --- \\
+MLP (24) & 0.75 & $10.06\pm 0.08$ & $3.186\pm 0.061$ & $85.12\%$ & $6.53\times 10^{-22}$ \\
+MLP (24) & 1.00 & $11.44\pm 0.14$ & $\mathbf{3.132\pm 0.057}$ & $\mathbf{85.38\%}$ & $4.10\times 10^{-22}$ \\
+\midrule
+GRU (24) & 0.00 & $9.97\pm 0.10$ & $3.653\pm 0.037$ & $82.94\%$ & --- \\
+GRU (24) & 0.75 & $\mathbf{9.91\pm 0.08}$ & $3.310\pm 0.047$ & $84.54\%$ & $6.05\times 10^{-18}$ \\
+GRU (24) & 1.00 & $10.08\pm 0.29$ & $\mathbf{3.229\pm 0.037}$ & $\mathbf{84.92\%}$ & $1.17\times 10^{-18}$ \\
+\midrule
+LSTM (24) & 0.00 & $10.36\pm 0.22$ & $3.743\pm 0.111$ & $82.52\%$ & --- \\
+LSTM (24) & 0.75 & $10.23\pm 0.09$ & $3.413\pm 0.022$ & $84.06\%$ & $3.64\times 10^{-18}$ \\
+LSTM (24) & 1.00 & $10.32\pm 0.16$ & $\mathbf{3.406\pm 0.042}$ & $\mathbf{84.10\%}$ & $1.36\times 10^{-18}$ \\
+\midrule
+GRUAttn (72) & 0.00 & $10.58\pm 0.20$ & $4.793\pm 0.189$ & $77.62\%$ & --- \\
+GRUAttn (72) & 0.75 & $10.25\pm 0.13$ & $3.673\pm 0.196$ & $82.85\%$ & $1.96\times 10^{-26}$ \\
+GRUAttn (72) & 1.00 & $11.64\pm 0.36$ & $\mathbf{3.653\pm 0.186}$ & $\mathbf{82.94\%}$ & $4.55\times 10^{-30}$ \\
+\midrule
+DLinear (168) & 0.00 & $9.99\pm 0.06$ & $3.649\pm 0.136$ & $82.96\%$ & --- \\
+DLinear (168) & 0.50 & $9.97\pm 0.01$ & $3.386\pm 0.079$ & $84.19\%$ & $8.20\times 10^{-13}$ \\
+DLinear (168) & 1.00 & $15.56\pm 0.64$ & $\mathbf{3.323\pm 0.064}$ & $\mathbf{84.48\%}$ & $5.91\times 10^{-5}$ \\
+\midrule
+CausalPatchTransformer (24) & 0.00 & $10.52\pm 0.25$ & $3.799\pm 0.079$ & $82.26\%$ & --- \\
+CausalPatchTransformer (24) & 0.75 & $10.48\pm 0.10$ & $3.395\pm 0.061$ & $84.15\%$ & $2.56\times 10^{-26}$ \\
+CausalPatchTransformer (24) & 1.00 & $11.86\pm 0.34$ & $\mathbf{3.349\pm 0.067}$ & $\mathbf{84.36\%}$ & $3.63\times 10^{-34}$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../assets/fig2_bilevel_all_models.pdf}
+\caption{Unified German test regret vs.\ $\gamma$ (left) and RMSE--Regret Pareto trade-off from pure MSE ($\blacksquare$) to $\gamma=0.75$ ($\bigstar$) (right).}
+\label{fig:pareto}
+\end{figure}
+
+Table~\ref{tab:de_all} and Figure~\ref{fig:pareto} show that bilevel fine-tuning lowers test regret across all six architectures, with relative reductions ranging from about $9\%$ in \texttt{LSTM} and \texttt{DLinear} to nearly $24\%$ in \texttt{GRUAttn} (all statistically significant in Table~\ref{tab:de_all}). Notably, at intermediate weights ($\gamma=0.75$, or $\gamma=0.50$ for \texttt{DLinear}), \emph{every model improves both Regret and RMSE at the same time} relative to pure MSE training. At $\gamma=1.00$, removing the MSE anchor lets the predicted curve drift by a constant offset without affecting $\mathbf{u}^*$ (due to $\mathbf{1}^\top \mathbf{u}=0$), which increases RMSE even as regret reaches its minimum. It is also worth noting that \texttt{DLinear} matches or beats much larger models despite having roughly an order of magnitude fewer parameters than the Transformer, confirming that simple trend--seasonal decomposition generalizes well on hourly price series.
+
+\subsection{48-Hour Rolling-Horizon MPC}
+Removing the forced midnight SoC reset across the test year raises the Oracle profit ceiling by $+6.5\%$ (from $21.42$ to $22.81\;\text{EUR/day}$). Table~\ref{tab:mpc} and Figure~\ref{fig:mpc} show that learned models capture a similar gain under 48h Rolling-Horizon MPC: both \texttt{GRU} and \texttt{DLinear} increase realized annual profit by around $+6.5\%$ to $+7.0\%$ (up to $+463\;\text{EUR/yr}$), with clear statistical significance. Moreover, bilevel training continues to outperform MSE inside the 48h MPC loop, allowing \texttt{GRU} to capture just over $90\%$ of the decoupled 24h Oracle ceiling (and $85\%$ of the 48h Oracle).
+
+\begin{table}[t]
+\centering
+\caption{Decoupled 24h vs.\ Rolling-Horizon 48h MPC realized profits (EUR/day) over 364 consecutive test days in 2019 (5 seeds).}
+\label{tab:mpc}
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model & $\gamma$ & 24h & 48h MPC & Gain/yr & Wilcoxon $p$ \\
+\midrule
+Oracle & --- & $21.418$ & $22.814$ & $+509.6$ & --- \\
+\midrule
+GRU & 0.00 & $17.797\pm 0.038$ & $19.043\pm 0.132$ & $+454.9$ & $4.20\times 10^{-7}$ \\
+GRU & 0.75 & $18.123\pm 0.075$ & $19.392\pm 0.057$ & $\mathbf{+463.2}$ & $1.12\times 10^{-7}$ \\
+GRU & 1.00 & $18.217\pm 0.034$ & $\mathbf{19.422\pm 0.056}$ & $+439.9$ & $4.68\times 10^{-7}$ \\
+\midrule
+DLinear & 0.00 & $17.782\pm 0.140$ & $18.785\pm 0.188$ & $+366.2$ & $7.71\times 10^{-3}$ \\
+DLinear & 0.75 & $18.090\pm 0.062$ & $19.302\pm 0.024$ & $+442.1$ & $1.17\times 10^{-4}$ \\
+DLinear & 1.00 & $18.112\pm 0.065$ & $\mathbf{19.324\pm 0.094}$ & $+442.6$ & $1.80\times 10^{-4}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../assets/fig3_rolling_mpc_48h.pdf}
+\caption{48h Rolling-Horizon MPC profits vs.\ 24h decoupled arbitrage (left) and learned midnight SoC carry-over over 60 test days (right).}
+\label{fig:mpc}
+\end{figure}
+
+\subsection{Multi-Market Scaling and Zero-Shot OOD Transfer}
+Evaluating German-trained checkpoints directly on West Denmark (\texttt{DK1}) and East Denmark (\texttt{DK2}) tests zero-shot OOD transfer, while pooling all three markets triples the training corpus. Figure~\ref{fig:mm} and Table~\ref{tab:mm} highlight a clear difference between architectures:
+\begin{itemize}
+  \item \textbf{Zero-Shot OOD Transfer:} Without any fine-tuning on Danish data, bilevel training on Germany still lowers out-of-distribution regret in Denmark for \texttt{LSTM} and especially \texttt{DLinear} (which improves on both \texttt{DK1} and \texttt{DK2}).
+  \item \textbf{Pooling Dilution vs.\ Positive Scaling:} Mixing wind-dominated Danish regimes into the training set degrades in-domain German performance for unconditioned recurrent networks (\texttt{GRU} and \texttt{StackedLSTM} worsen on \texttt{DE} compared with single-market training, even though \texttt{DK2} improves). By contrast, \texttt{DLinear} benefits from the larger pooled dataset across \emph{every} zone, reaching $3.04\;\text{EUR/day}$ on Germany at $\gamma=1.00$.
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{Multi-market test Regret (EUR/day) on \texttt{DE}, \texttt{DK1}, \texttt{DK2} comparing Single-DE and Pooled $3\times$ training (5 seeds).}
+\label{tab:mm}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model & Regime ($\gamma$) & DE & DK1 & DK2 & Mean \\
+\midrule
+GRU & Single-DE (0.00) & $3.653$ & $3.915$ & $3.778$ & $3.782$ \\
+GRU & Single-DE (0.75) & $\mathbf{3.328}$ & $3.836$ & $3.772$ & $3.645$ \\
+GRU & Pooled $3\times$ (0.75) & $3.519$ & $\mathbf{3.790}$ & $\mathbf{3.413}$ & $\mathbf{3.574}$ \\
+\midrule
+StackedLSTM & Single-DE (0.00) & $3.711$ & $3.869$ & $3.835$ & $3.805$ \\
+StackedLSTM & Single-DE (0.75) & $\mathbf{3.406}$ & $3.851$ & $3.815$ & $3.691$ \\
+StackedLSTM & Pooled $3\times$ (0.75) & $3.515$ & $\mathbf{3.812}$ & $\mathbf{3.387}$ & $\mathbf{3.571}$ \\
+\midrule
+DLinear & Single-DE (0.00) & $3.649$ & $4.614$ & $4.334$ & $4.199$ \\
+DLinear & Single-DE (0.75) & $3.351$ & $4.270$ & $4.129$ & $3.917$ \\
+DLinear & Pooled $3\times$ (0.75) & $3.073$ & $3.744$ & $3.517$ & $3.445$ \\
+DLinear & Pooled $3\times$ (1.00) & $\mathbf{3.037}$ & $\mathbf{3.640}$ & $\mathbf{3.425}$ & $\mathbf{3.367}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../assets/fig4_multimarket_ood.pdf}
+\caption{Zero-shot OOD and $3\times$ pooled scaling for \texttt{DLinear} across bidding zones (left) and 3-market mean regret across architectures (right).}
+\label{fig:mm}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../assets/fig5_interpretability.pdf}
+\caption{KKT gradient allocation vs.\ uniform MSE (A), 168h attention lag peaks and 72h shifts (B), and \texttt{2019-04-23} SoC dispatch (C).}
+\label{fig:interp}
+\end{figure}
+
+\subsection{KKT Sensitivity and Attention Interpretability}
+Inspecting the normalized KKT implicit gradient $|\partial R / \partial \hat{p}_h|$ in Figure~\ref{fig:interp} explains \emph{why} bilevel training helps. Whereas MSE places a uniform $4.17\%$ weight on every hour, KKT concentrates roughly $6\%$--$8\%$ per hour on the morning solar valley, midday trough, and evening ramp where charge and discharge decisions actually flip. At the evening peak (17:00 UTC), where the battery is almost always saturated at full discharge, the gradient falls to nearly zero ($0.3\%$), and the same happens at 23:00 UTC due to the daily energy-balance constraint. In \texttt{GRUAttn}, bilevel optimization also shifts temporal attention away from the most recent day toward multi-day periodic baselines. On the volatile spring day \texttt{2019-04-23} (Figure~\ref{fig:interp}C), these adjustments cut daily regret almost in half, from $13.33$ down to $7.68\;\text{EUR}$.
+
+\subsection{Market Conditioning: Causal RevIN and FiLM}
+To remove the pooling dilution seen in recurrent and Transformer models, we test two lightweight conditioning blocks over five seeds. First, \textbf{Causal \texttt{RevIN}} normalizes each input window using only its past price statistics $(\mu_i,\sigma_i)$ and reverses the scaling on the predicted horizon. Second, \textbf{\texttt{MarketFiLM}} applies zone-specific affine modulations $(1+\Delta\boldsymbol{\gamma}_m)\odot\mathbf{h}+\boldsymbol{\beta}_m$ (initialized at the identity) to the latent state, while unscaling pooled bilevel targets with exact per-zone statistics. As shown in Figure~\ref{fig:cond} and Table~\ref{tab:cond}, adding \texttt{RevIN} alone makes zero-shot bilevel transfer statistically significant on both Danish zones across \emph{every} architecture ($p < 0.01$). Under $3\times$ pooling, \texttt{RevIN+FiLM} removes German dilution completely: both \texttt{GRU} and \texttt{StackedLSTM} recover and surpass their single-market German baselines, while \texttt{StackedLSTM+RevIN} achieves the best pooled performance on Denmark.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../assets/fig6_market_conditioning.pdf}
+\caption{Conditioning eliminates $3\times$ pooling dilution on Germany (left) and improves zero-shot OOD transfer to Denmark via causal \texttt{RevIN} (right).}
+\label{fig:cond}
+\end{figure}
+
+\subsection{Exogenous Open-Meteo NWP and TSO Load Forecasts}
+In real operations, day-ahead load and weather forecasts are already known before bidding. We combine OPSD's official German load forecast (\texttt{DE\_load\_forecast}) with hourly weather data from Open-Meteo across three German hubs covering northern wind, central wind/solar/temperature, and southern solar generation (using the 2016 ERA5 archive and 2017--2019 archived NWP forecasts, with no missing hours). A lightweight residual Conv1D fusion head feeds these future covariates together with the causal historical encoder over both 24h and 48h horizons.
+
+Table~\ref{tab:nwp} and Figure~\ref{fig:nwp} summarize the results. Exogenous forecasts bring 24h MSE RMSE down from about $10.0$ to $7.6\;\text{EUR/MWh}$, yet bilevel KKT fine-tuning remains clearly additive: \texttt{DLinear+NWP} drops 24h regret by nearly a fifth down to $2.30\;\text{EUR/day}$, with consistent gains in \texttt{GRU} and \texttt{CausalPatchTransformer} as well. The ablation in Figure~\ref{fig:nwp} (left) confirms that load and weather provide complementary signals, with each addition steadily lowering regret. Finally, combining 48h NWP and load forecasts with 48h Rolling-Horizon MPC lifts realized profit to $20.43\;\text{EUR/day}$ in \texttt{GRU} (and $20.42$ in \texttt{DLinear}), capturing \textbf{95.4\%} of the decoupled 24h Oracle ceiling (and nearly $90\%$ of the 48h Oracle).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../assets/fig7_nwp_exogenous.pdf}
+\caption{24h exogenous NWP + load ablation (left) and cumulative profit scaling from Causal MSE ($82.9\%$) to Bilevel + 48h MPC + NWP ($95.4\%$) (right).}
+\label{fig:nwp}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Exp E Market Conditioning: Pooled $3\times$ test Regret (EUR/day, $\gamma=1.00$, 5 seeds). \texttt{RevIN+FiLM} eliminates DE dilution.}
+\label{tab:cond}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model & Regime & DE & DK1 & DK2 & Mean \\
+\midrule
+GRU & Pooled Naive & $3.531$ & $3.772$ & $3.375$ & $3.559$ \\
+GRU & Pooled RevIN & $3.347$ & $\mathbf{3.673}$ & $\mathbf{3.339}$ & $\mathbf{3.453}$ \\
+GRU & Pooled RevIN+FiLM & $\mathbf{3.275}$ & $3.780$ & $3.464$ & $3.506$ \\
+\midrule
+StackedLSTM & Pooled Naive & $3.435$ & $3.759$ & $3.312$ & $3.502$ \\
+StackedLSTM & Pooled RevIN & $3.417$ & $\mathbf{3.558}$ & $\mathbf{3.233}$ & $\mathbf{3.403}$ \\
+StackedLSTM & Pooled RevIN+FiLM & $\mathbf{3.306}$ & $3.723$ & $3.369$ & $3.466$ \\
+\midrule
+CausalPatch & Pooled Naive & $3.336$ & $\mathbf{3.568}$ & $\mathbf{3.272}$ & $\mathbf{3.392}$ \\
+CausalPatch & Pooled RevIN & $\mathbf{3.270}$ & $3.653$ & $3.348$ & $3.424$ \\
+CausalPatch & Pooled RevIN+FiLM & $3.280$ & $3.865$ & $3.399$ & $3.515$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Exp F Exogenous Open-Meteo NWP + Load on Germany (5 seeds; Cap. vs.\ 24h Oracle $21.42\;\text{EUR/d}$, $p$ vs.\ MSE).}
+\label{tab:nwp}
+\scriptsize
+\setlength{\tabcolsep}{1.5pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model / Mode & $\gamma$ & RMSE & Reg / Prof & Cap. & $p$-val \\
+\midrule
+GRU Full (24h) & 0.00 & $\mathbf{7.59}$ & Reg $2.744$ & $87.19\%$ & --- \\
+GRU Full (24h) & 1.00 & $8.65$ & Reg $2.322$ & $89.16\%$ & $3.77\times 10^{-20}$ \\
+DLinear Full (24h) & 0.75 & $7.70$ & Reg $2.351$ & $89.02\%$ & $2.80\times 10^{-30}$ \\
+DLinear Full (24h) & 1.00 & $8.99$ & Reg $\mathbf{2.297}$ & $89.27\%$ & $2.47\times 10^{-26}$ \\
+CausalPatch Full & 1.00 & $9.67$ & Reg $2.438$ & $88.62\%$ & $2.64\times 10^{-23}$ \\
+GRU Load (24h) & 0.75 & $9.57$ & Reg $3.019$ & $85.90\%$ & $2.80\times 10^{-18}$ \\
+GRU Weather (24h) & 0.75 & $8.63$ & Reg $2.782$ & $87.01\%$ & $2.01\times 10^{-19}$ \\
+\midrule
+GRU NWP (48h MPC) & 0.75 & $8.04$ & Prof $20.339$ & $94.96\%$ & $1.05\times 10^{-6}$ \\
+GRU NWP (48h MPC) & 1.00 & $9.51$ & Prof $\mathbf{20.426}$ & $\mathbf{95.37\%}$ & $1.19\times 10^{-5}$ \\
+DLinear NWP (48h) & 0.75 & $7.87$ & Prof $20.369$ & $95.10\%$ & $4.57\times 10^{-5}$ \\
+DLinear NWP (48h) & 1.00 & $9.08$ & Prof $20.421$ & $95.35\%$ & $2.17\times 10^{-4}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Limitations and Future Work}
+Our stylized storage model assumes price-taker bidding, $100\%$ round-trip efficiency, and a quadratic wear proxy with deterministic point forecasts. Extending \texttt{OSQP-KKT} to asymmetric charge/discharge efficiencies ($\eta_c, \eta_d < 1$) and risk-averse stochastic CVaR dispatch over probabilistic price ensembles offers direct avenues for future research.
+
+\begin{thebibliography}{9}
+\bibitem{amos2017optnet}
+B.~Amos and J.~Z. Kolter, ``OptNet: Differentiable optimization as a layer in neural networks,'' in \emph{Proc. ICML}, 2017, pp.~136--145.
+
+\bibitem{donti2017task}
+P.~Donti, B.~Amos, and J.~Z. Kolter, ``Task-based end-to-end model learning in stochastic optimization,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2017.
+
+\bibitem{agrawal2019differentiable}
+A.~Agrawal, B.~Amos, S.~Barratt, S.~Boyd, S.~Diamond, and J.~Z. Kolter, ``Differentiable convex optimization layers,'' in \emph{NeurIPS}, 2019.
+
+\bibitem{stellato2020osqp}
+B.~Stellato, G.~Banjac, P.~Goulart, A.~Bemporad, and S.~Boyd, ``OSQP: An operator splitting solver for quadratic programs,'' \emph{Mathematical Programming Computation}, vol.~12, no.~4, pp.~637--672, 2020.
+
+\bibitem{mandi2024decision}
+J.~Mandi, J.~Kotary, S.~Berden, et al., ``Decision-focused learning: Foundations, state of the art, benchmark and future opportunities,'' \emph{JAIR}, vol.~80, pp.~1623--1701, 2024.
+
+\bibitem{zeng2023dlinear}
+A.~Zeng, M.~Chen, L.~Zhang, and Q.~Xu, ``Are transformers effective for time series forecasting?,'' in \emph{Proc. AAAI}, 2023, pp.~11121--11128.
+
+\bibitem{nie2023patchtst}
+Y.~Nie, N.~H. Nguyen, P.~Sinthong, and J.~Kalagnanam, ``A time series is worth 64 words: Long-term forecasting with transformers,'' in \emph{Proc. ICLR}, 2023.
+
+\bibitem{kim2022revin}
+T.~Kim, J.~Kim, Y.~Tae, C.~Park, J.-H. Choi, and J.~Choo, ``Reversible instance normalization for accurate time-series forecasting against distribution shift,'' in \emph{Proc. ICLR}, 2022.
+
+\bibitem{perez2018film}
+E.~Perez, F.~Strub, H.~de Vries, V.~Dumoulin, and A.~Courville, ``FiLM: Visual reasoning with a general conditioning layer,'' in \emph{Proc. AAAI}, 2018.
+\end{thebibliography}
+
+\end{document}

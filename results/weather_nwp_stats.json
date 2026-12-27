@@ -1,0 +1,51 @@
+{
+  "n_hours": 35064,
+  "start_utc": "2016-01-01 00:00:00+00:00",
+  "end_utc": "2019-12-31 23:00:00+00:00",
+  "hubs": {
+    "north": [
+      53.55,
+      9.99
+    ],
+    "central": [
+      50.11,
+      8.68
+    ],
+    "south": [
+      48.14,
+      11.58
+    ]
+  },
+  "source_2016": "open-meteo-era5-archive",
+  "source_2017_2019": "open-meteo-historical-forecast-nwp",
+  "raw_nans": {
+    "wind_north_100m": 0,
+    "wind_central_100m": 0,
+    "solar_south": 0,
+    "solar_central": 0,
+    "temp_central": 0
+  },
+  "means": {
+    "wind_north_100m": 23.296090006844622,
+    "wind_central_100m": 18.158735455167697,
+    "solar_south": 141.58404631530914,
+    "solar_central": 134.25747205110656,
+    "temp_central": 11.461513232945471
+  },
+  "stds": {
+    "wind_north_100m": 9.891228842096869,
+    "wind_central_100m": 9.541934825594831,
+    "solar_south": 215.22812960112137,
+    "solar_central": 207.6648155753306,
+    "temp_central": 8.297814458288668
+  },
+  "de_load_vs_forecast_corr": 0.9792027961406025,
+  "de_load_vs_forecast_rmse_mw": 2273.8133009269427,
+  "corr_with_de_price": {
+    "wind_north_100m": -0.35581064425597375,
+    "wind_central_100m": -0.27655572575032905,
+    "solar_south": -0.05332194263103665,
+    "solar_central": -0.05403210068344928,
+    "temp_central": -0.03962568423966803
+  }
+}

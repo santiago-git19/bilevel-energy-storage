@@ -1,0 +1,75 @@
+\documentclass[border=6pt]{standalone}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+
+\begin{document}
+\begin{tikzpicture}[
+    scale=1.0,
+    transform shape,
+    >=Latex,
+    font=\small,
+    io/.style={draw=black!85, thick, rounded corners=4pt, minimum width=1.18cm, minimum height=0.78cm, align=center, fill=white},
+    nnbox/.style={draw=black!85, thick, fill=black!14, minimum width=2.40cm, minimum height=1.88cm},
+    qpbox/.style={draw=black!85, thick, fill=black!14, minimum width=2.95cm, minimum height=0.78cm, align=center},
+    fwd/.style={->, thick, draw=blue!45!black},
+    bwd/.style={->, thick, dashed, draw=blue!45!black},
+    innode/.style={circle, draw=black, fill=orange!85!yellow, inner sep=1.7pt},
+    hidnode/.style={circle, draw=black, fill=cyan!65!blue, inner sep=1.7pt},
+    outnode/.style={circle, draw=black, fill=red!80!black, inner sep=1.7pt},
+]
+% --- Row 1: Two-Stage (TS) ---
+\node[font=\bfseries] at (-1.15, 0.72) {TS};
+\node[io] (x1) at (0, 0) {$\mathbf{x}_{t-L:t}$};
+\node[nnbox] (nn1) at (2.45, 0) {};
+\foreach \i/\y in {1/0.36, 2/0.14, 3/-0.08} \node[innode] (n1i\i) at ($(nn1.center)+(-0.70,\y)$) {};
+\foreach \j/\y in {1/0.54, 2/0.34, 3/0.14, 4/-0.06, 5/-0.26} \node[hidnode] (n1h\j) at ($(nn1.center)+(0.0,\y)$) {};
+\foreach \k/\y in {1/0.25, 2/0.02} \node[outnode] (n1o\k) at ($(nn1.center)+(0.70,\y)$) {};
+\foreach \i in {1,2,3} \foreach \j in {1,2,3,4,5} \draw[thin, black!75] (n1i\i) -- (n1h\j);
+\foreach \j in {1,2,3,4,5} \foreach \k in {1,2} \draw[thin, black!75] (n1h\j) -- (n1o\k);
+\node[font=\footnotesize] at ($(nn1.south)+(0,0.24)$) {$f_\theta : \mathbb{R}^{L\times F}\!\to\!\mathbb{R}^{H}$};
+
+\node[io] (p1) at (7.35, 0) {$\hat{\mathbf{p}}$};
+\node[qpbox] (qp1) at (10.35, 0) {$\texttt{OSQP}(\hat{\mathbf{p}}, s_{0,d})$};
+\node[io] (u1) at (13.35, 0) {$\mathbf{u}^*$};
+
+\draw[fwd] (x1) -- (nn1.west);
+\draw[fwd] ($(nn1.east)+(0,0.15)$) -- node[above, font=\footnotesize]{Prediction} ($(p1.west)+(0,0.15)$);
+\draw[bwd] ($(p1.west)+(0,-0.15)$) -- node[below, font=\footnotesize, align=center]{Training\\[-1pt](MSE)} ($(nn1.east)+(0,-0.15)$);
+\draw[fwd] (p1.east) -- (qp1.west);
+\draw[fwd] (qp1.east) -- (u1.west);
+\draw[fwd] (10.35, 0.88) node[above, font=\footnotesize]{$s_{0,d}$} -- (qp1.north);
+
+% --- Row 2: End-to-End Bilevel (BL) + 48h MPC ---
+\begin{scope}[yshift=-2.85cm]
+\node[font=\bfseries] at (-1.15, 0.72) {BL};
+\node[io] (x2) at (0, 0) {$\mathbf{x}_{t-L:t}$};
+\node[nnbox] (nn2) at (2.45, 0) {};
+\foreach \i/\y in {1/0.36, 2/0.14, 3/-0.08} \node[innode] (n2i\i) at ($(nn2.center)+(-0.70,\y)$) {};
+\foreach \j/\y in {1/0.54, 2/0.34, 3/0.14, 4/-0.06, 5/-0.26} \node[hidnode] (n2h\j) at ($(nn2.center)+(0.0,\y)$) {};
+\foreach \k/\y in {1/0.25, 2/0.02} \node[outnode] (n2o\k) at ($(nn2.center)+(0.70,\y)$) {};
+\foreach \i in {1,2,3} \foreach \j in {1,2,3,4,5} \draw[thin, black!75] (n2i\i) -- (n2h\j);
+\foreach \j in {1,2,3,4,5} \foreach \k in {1,2} \draw[thin, black!75] (n2h\j) -- (n2o\k);
+\node[font=\footnotesize] at ($(nn2.south)+(0,0.24)$) {$f_\theta : \mathbb{R}^{L\times F}\!\to\!\mathbb{R}^{H}$};
+
+\node[io] (p2) at (7.35, 0) {$\hat{\mathbf{p}}$};
+\node[qpbox] (qp2) at (10.35, 0) {$\texttt{OSQP-KKT}(\hat{\mathbf{p}}, s_{0,d})$};
+\node[io] (u2) at (13.35, 0) {$\mathbf{u}^*$};
+
+\draw[fwd] (x2) -- (nn2.west);
+\draw[fwd] ($(nn2.east)+(0,0.15)$) -- node[above, font=\footnotesize]{Prediction} ($(p2.west)+(0,0.15)$);
+\draw[bwd] ($(p2.west)+(0,-0.15)$) -- ($(nn2.east)+(0,-0.15)$);
+\draw[fwd] ($(p2.east)+(0,0.15)$) -- ($(qp2.west)+(0,0.15)$);
+\draw[bwd] ($(qp2.west)+(0,-0.15)$) -- ($(p2.east)+(0,-0.15)$);
+\draw[fwd] ($(qp2.east)+(0,0.15)$) -- ($(u2.west)+(0,0.15)$);
+\draw[bwd] ($(u2.west)+(0,-0.15)$) -- ($(qp2.east)+(0,-0.15)$);
+\draw[fwd] (u2.north) -- ++(0, 0.52) -| (qp2.north);
+\node[font=\footnotesize] at (11.85, 1.15) {48h MPC: $s_{0,d+1} = s_{0,d} + \sum_{h<24} u^*_h$};
+\node[font=\footnotesize] at (8.80, -0.78) {End-to-End Bilevel Training (\emph{Regret} + MSE via Active-Set KKT)};
+\end{scope}
+\end{tikzpicture}
+\end{document}

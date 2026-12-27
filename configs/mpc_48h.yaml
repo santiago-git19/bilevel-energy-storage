@@ -1,0 +1,35 @@
+market: DE
+markets: [DE]
+source_market: DE
+data_dir: data/processed
+results_dir: results
+val_start_date: "2018-07-01"
+test_start_date: "2019-01-01"
+horizon: 48
+max_seq_len: 168
+seq_lens:
+  GRU: 24
+  DLinear: 168
+
+battery:
+  alpha: 15.0
+  beta: 1.0
+  u_max: 0.25
+  s_max: 1.0
+  s0: 0.5
+  s_ref: 0.5
+
+training:
+  hidden_dim: 128
+  dropout: 0.1
+  batch_size: 64
+  mse_lr: 0.001
+  bilevel_lr: 0.0003
+  weight_decay: 0.0001
+  mse_max_epochs: 100
+  mse_patience: 15
+  bilevel_max_epochs: 45
+  bilevel_patience: 12
+  gammas: [0.0, 0.75, 1.0]
+  seeds: [0, 1, 2, 3, 4]
+  models: [GRU, DLinear]

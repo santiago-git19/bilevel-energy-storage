@@ -1,0 +1,9 @@
+{
+  "gradcheck_u_passed": true,
+  "alpha": 15.0,
+  "beta": 1.0,
+  "frobenius_rel_error": 9.733756383985202e-08,
+  "max_abs_error": 5.936931262578993e-09,
+  "max_rel_error_nonzero_entries": 4.179591763164868e-05,
+  "n_samples": 5
+}

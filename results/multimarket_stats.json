@@ -1,0 +1,114 @@
+{
+  "start_utc": "2016-01-01 00:00:00+00:00",
+  "end_utc": "2019-12-31 23:00:00+00:00",
+  "markets": {
+    "DE": {
+      "csv": "data/de_electricity_hourly.csv",
+      "n_hours": 35064,
+      "nans_raw": {
+        "price": 8,
+        "load": 0,
+        "wind": 74,
+        "solar": 72
+      },
+      "max_run_raw": {
+        "price": 2,
+        "load": 0,
+        "wind": 24,
+        "solar": 24
+      },
+      "eval_max_run_raw": 2,
+      "nans_after_linear_2h": {
+        "price": 0,
+        "load": 0,
+        "wind": 66,
+        "solar": 66
+      },
+      "price_mean": 36.507985112936346,
+      "price_std": 16.470309735703417,
+      "price_min": -90.01,
+      "price_max": 143.0
+    },
+    "DK_1": {
+      "csv": "data/dk_1_electricity_hourly.csv",
+      "n_hours": 35064,
+      "nans_raw": {
+        "price": 8,
+        "load": 0,
+        "wind": 0,
+        "solar": 0
+      },
+      "max_run_raw": {
+        "price": 2,
+        "load": 0,
+        "wind": 0,
+        "solar": 0
+      },
+      "eval_max_run_raw": 2,
+      "nans_after_linear_2h": {
+        "price": 0,
+        "load": 0,
+        "wind": 0,
+        "solar": 0
+      },
+      "price_mean": 34.82046058635638,
+      "price_std": 14.110292243841988,
+      "price_min": -53.62,
+      "price_max": 144.33
+    },
+    "DK_2": {
+      "csv": "data/dk_2_electricity_hourly.csv",
+      "n_hours": 35064,
+      "nans_raw": {
+        "price": 8,
+        "load": 0,
+        "wind": 0,
+        "solar": 0
+      },
+      "max_run_raw": {
+        "price": 2,
+        "load": 0,
+        "wind": 0,
+        "solar": 0
+      },
+      "eval_max_run_raw": 2,
+      "nans_after_linear_2h": {
+        "price": 0,
+        "load": 0,
+        "wind": 0,
+        "solar": 0
+      },
+      "price_mean": 36.846476157882734,
+      "price_std": 15.103761000011101,
+      "price_min": -53.62,
+      "price_max": 255.02
+    },
+    "GB_GBN": {
+      "csv": "data/gb_gbn_electricity_hourly.csv",
+      "n_hours": 35064,
+      "nans_raw": {
+        "price": 81,
+        "load": 3,
+        "wind": 32,
+        "solar": 32
+      },
+      "max_run_raw": {
+        "price": 24,
+        "load": 3,
+        "wind": 7,
+        "solar": 7
+      },
+      "eval_max_run_raw": 24,
+      "nans_after_linear_2h": {
+        "price": 66,
+        "load": 1,
+        "wind": 18,
+        "solar": 18
+      },
+      "price_mean": 46.506742430983344,
+      "price_std": 20.267269952736893,
+      "price_min": -2.84,
+      "price_max": 999.0
+    }
+  }
+}
