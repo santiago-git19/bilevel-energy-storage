@@ -17,11 +17,11 @@ An end-to-end **Predict-then-Optimize** research library that differentiates thr
 
 ## Why Bilevel Optimization Beats Two-Stage MSE
 
-Conventional two-stage pipelines train a neural network to minimize uniform Mean Squared Error (MSE) and feed predicted prices $\hat{\mathbf{p}}$ to a downstream battery optimizer $\mathbf{u}^*(\hat{\mathbf{p}})$. However, MSE weights every hour equally: prediction errors during hours when power limits ($|u_h| = u_{\max}$) or State-of-Charge bounds ($s_h \in \{0, 1\}$) already bind have **zero** operational effect, whereas errors around solar charging valleys and evening discharge ramps directly degrade realized profit.
+Conventional two-stage pipelines train a neural network to minimize uniform Mean Squared Error (MSE) and feed predicted prices $\hat{\mathbf{p}}$ to a downstream battery optimizer $\mathbf{u}^{\ast}(\hat{\mathbf{p}})$. However, MSE weights every hour equally: prediction errors during hours when power limits ($|u_h| = u_{\max}$) or State-of-Charge bounds ($s_h \in \lbrace 0, 1\rbrace$) already bind have **zero** operational effect, whereas errors around solar charging valleys and evening discharge ramps directly degrade realized profit.
 
-We solve the exact convex dispatch QP inside every training step and backpropagate task **Regret** ($J(\mathbf{u}^*(\hat{\mathbf{p}}), \mathbf{p}_{\mathrm{true}}) - J(\mathbf{u}^*(\mathbf{p}_{\mathrm{true}}), \mathbf{p}_{\mathrm{true}})$) via the KKT active-set linear system:
+We solve the exact convex dispatch QP inside every training step and backpropagate task **Regret** ($J(\mathbf{u}^{\ast}(\hat{\mathbf{p}}), \mathbf{p}_{\mathrm{true}}) - J(\mathbf{u}^{\ast}(\mathbf{p}_{\mathrm{true}}), \mathbf{p}_{\mathrm{true}})$) via the KKT active-set linear system:
 
-$$\frac{\partial J}{\partial \theta} = \left(\frac{\partial J}{\partial \mathbf{u}^*}\right) \left(\frac{\partial \mathbf{u}^*}{\partial \hat{\mathbf{p}}}\right)_{\text{KKT}} \left(\frac{\partial \hat{\mathbf{p}}}{\partial \theta}\right)$$
+$$\frac{\partial J}{\partial \theta} = \left(\frac{\partial J}{\partial \mathbf{u}^{\ast}}\right) \left(\frac{\partial \mathbf{u}^{\ast}}{\partial \hat{\mathbf{p}}}\right)_{\text{KKT}} \left(\frac{\partial \hat{\mathbf{p}}}{\partial \theta}\right)$$
 
 At inference time, deployment requires **no solver inside the neural network**: a single forward pass produces task-aligned day-ahead schedules.
 
