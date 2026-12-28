@@ -61,5 +61,5 @@ class ExogenousFusionForecaster(nn.Module):
         p_base: torch.Tensor = self.base_model(x_past)  # (B, H)
         inp = torch.cat([z_fut, p_base.unsqueeze(-1)], dim=-1)  # (B, H, Ff + 1)
         conv_feat = self.fut_conv(inp.transpose(1, 2)).transpose(1, 2)  # (B, H, d)
-        delta_p = self.fut_head(torch.cat([conv_feat, inp], dim=-1)).squeeze(-1)  # (B, H)
+        delta_p: torch.Tensor = self.fut_head(torch.cat([conv_feat, inp], dim=-1)).squeeze(-1)
         return p_base + delta_p

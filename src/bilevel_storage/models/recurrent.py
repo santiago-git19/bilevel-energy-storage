@@ -138,7 +138,7 @@ class GRUAttnForecaster(nn.Module):
         ctx = torch.bmm(attn, H)  # (B, H_out, h)
         h_last_exp = h_last[-1].unsqueeze(1).expand(-1, self.horizon, -1)
         comb = self.drop(torch.cat([ctx, h_last_exp], dim=-1))
-        out = self.head(comb).squeeze(-1)
+        out: torch.Tensor = self.head(comb).squeeze(-1)
         if return_attn:
             return out, attn
         return out
