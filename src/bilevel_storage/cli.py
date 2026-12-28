@@ -19,7 +19,9 @@ from bilevel_storage.training.engine import train_bilevel_model, train_mse_model
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="bilevel-storage", description="Decision-focused battery bidding CLI.")
+    parser = argparse.ArgumentParser(
+        prog="bilevel-storage", description="Decision-focused battery bidding CLI."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_prep = sub.add_parser("prepare-data", help="Download and clean OPSD European hourly series.")
@@ -130,7 +132,8 @@ def main(argv: list[str] | None = None) -> None:
         sp = prepare_splits(csv_path, seq_len=24, max_seq_len=cfg.max_seq_len, horizon=48)
         _, _, p_test_48, _ = sp["test"]
         # Append final day so consecutive 365 days match cleanly
-        p_test_full = np.vstack([p_test_48, np.concatenate([p_test_48[-1, 24:], p_test_48[-1, 24:]])[None, :]])
+        p_tail = np.concatenate([p_test_48[-1, 24:], p_test_48[-1, 24:]])[None, :]
+        p_test_full = np.vstack([p_test_48, p_tail])
         solver_48 = BatteryQPSolver(horizon=48, alpha=cfg.battery.alpha, beta=cfg.battery.beta)
         mpc_res = run_rolling_mpc(p_test_full, p_test_full, solver_48, s0_init=cfg.battery.s0)
         print(f"48h Rolling-Horizon Oracle mean daily profit: {mpc_res['mean_daily_profit']:.3f} EUR/day")

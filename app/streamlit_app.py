@@ -174,10 +174,14 @@ def main() -> None:
             "Bilevel Loss Weight (\u03b3)",
             options=[0.0, 0.25, 0.5, 0.75, 1.0],
             value=1.0,
-            format_func=lambda g: f"{g:.2f}" + (" (Pure MSE)" if g == 0 else " (Pure Regret)" if g == 1 else ""),
+            format_func=lambda g: (
+                f"{g:.2f}" + (" (Pure MSE)" if g == 0 else " (Pure Regret)" if g == 1 else "")
+            ),
         )
         alpha = st.slider("Action Penalty (\u03b1)", min_value=1.0, max_value=30.0, value=15.0, step=1.0)
-        s0 = st.slider("Initial State of Charge (s\u2080)", min_value=0.1, max_value=0.9, value=0.5, step=0.05)
+        s0 = st.slider(
+            "Initial State of Charge (s\u2080)", min_value=0.1, max_value=0.9, value=0.5, step=0.05
+        )
         st.caption(f"QP Solver backend: `{'OSQP' if HAS_OSQP else 'SciPy SLSQP fallback'}`")
 
     tab1, tab2, tab3 = st.tabs([
@@ -200,7 +204,6 @@ def main() -> None:
         m_bil = compute_dispatch_metrics(u_bil, p_true, alpha=alpha, s0=s0)
 
         reg_mse = m_ora["profit_eur"] - m_mse["profit_eur"]
-        reg_bil = m_ora["profit_eur"] - m_bil["profit_eur"]
         rmse_mse = float(np.sqrt(np.mean((p_mse - p_true) ** 2)))
         rmse_bil = float(np.sqrt(np.mean((p_bil - p_true) ** 2)))
 
@@ -225,14 +228,18 @@ def main() -> None:
         axes[0].plot(hours, p_mse, "--", color="#1f77b4", lw=1.8, label=f"{arch} MSE (\u03b3=0.00)")
         axes[0].plot(hours, p_bil, "-", color="#d62728", lw=2.0, label=f"{arch} Bilevel (\u03b3={gamma:.2f})")
         axes[0].set_ylabel("Price (EUR/MWh)")
-        axes[0].set_title(f"Germany Day-Ahead Dispatch on {selected_date} ({arch}, \u03b1={alpha:.0f}, s\u2080={s0:.2f})")
+        axes[0].set_title(
+            f"Germany Day-Ahead Dispatch on {selected_date} ({arch}, \u03b1={alpha:.0f}, s\u2080={s0:.2f})"
+        )
         axes[0].legend(loc="upper left", ncol=3, frameon=False)
         axes[0].grid(alpha=0.25)
 
         w = 0.27
         axes[1].bar(hours - w, u_ora, width=w, color="#2ca02c", alpha=0.85, label="Oracle u*")
         axes[1].bar(hours, u_mse, width=w, color="#1f77b4", alpha=0.85, label="MSE u")
-        axes[1].bar(hours + w, u_bil, width=w, color="#d62728", alpha=0.85, label=f"Bilevel \u03b3={gamma:.2f} u")
+        axes[1].bar(
+            hours + w, u_bil, width=w, color="#d62728", alpha=0.85, label=f"Bilevel \u03b3={gamma:.2f} u"
+        )
         axes[1].axhline(0.0, color="gray", lw=0.8)
         axes[1].set_ylabel("Charge / Discharge (MWh)")
         axes[1].legend(loc="upper left", ncol=3, frameon=False)
@@ -286,9 +293,23 @@ def main() -> None:
                 x = np.arange(n_plot)
                 ax_m.plot(x, traj["oracle_48h_soc_end"][:n_plot], "k-", lw=1.6, label="Oracle 48h MPC")
                 if "GRU_H48_g1.00_soc_end" in traj:
-                    ax_m.plot(x, traj["GRU_H48_g1.00_soc_end"][:n_plot], "-", color="#d62728", lw=1.5, label="GRU Bilevel 48h MPC")
+                    ax_m.plot(
+                        x,
+                        traj["GRU_H48_g1.00_soc_end"][:n_plot],
+                        "-",
+                        color="#d62728",
+                        lw=1.5,
+                        label="GRU Bilevel 48h MPC",
+                    )
                 if "DLinear_H48_g1.00_soc_end" in traj:
-                    ax_m.plot(x, traj["DLinear_H48_g1.00_soc_end"][:n_plot], "--", color="#1f77b4", lw=1.5, label="DLinear Bilevel 48h MPC")
+                    ax_m.plot(
+                        x,
+                        traj["DLinear_H48_g1.00_soc_end"][:n_plot],
+                        "--",
+                        color="#1f77b4",
+                        lw=1.5,
+                        label="DLinear Bilevel 48h MPC",
+                    )
                 ax_m.axhline(0.5, color="gray", ls=":", label="24h Decoupled Midnight Reset (0.5)")
                 ax_m.set_title("Midnight State-of-Charge Carry-Over (First 90 Test Days of 2019)")
                 ax_m.set_xlabel("Test Day Index")

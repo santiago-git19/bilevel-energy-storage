@@ -51,7 +51,12 @@ def benchmark_qp_solvers(
     Q_np = alpha * np.eye(horizon, dtype=np.float64) + beta * (L_mat.T @ L_mat)
     G_np = np.vstack([np.eye(horizon), -np.eye(horizon), L_mat[:-1], -L_mat[:-1]])
     h_np = np.concatenate(
-        [np.full(horizon, u_max), np.full(horizon, u_max), np.full(horizon - 1, s_max - s0), np.full(horizon - 1, s0)]
+        [
+            np.full(horizon, u_max),
+            np.full(horizon, u_max),
+            np.full(horizon - 1, s_max - s0),
+            np.full(horizon - 1, s0),
+        ]
     )
     A_np = np.ones((1, horizon), dtype=np.float64)
     b_np = np.zeros(1, dtype=np.float64)
@@ -107,7 +112,7 @@ def benchmark_qp_solvers(
 
     def run_osqp(limit: int) -> tuple[float, float, float]:
         tf, tb = 0.0, 0.0
-        for pb, pt in zip(preds_np[:limit], batches_np[:limit]):
+        for pb, pt in zip(preds_np[:limit], batches_np[:limit], strict=True):
             ph = torch.tensor(pb, dtype=torch.float32, requires_grad=True)
             pt_t = torch.tensor(pt, dtype=torch.float32)
             t0 = time.perf_counter()
@@ -121,7 +126,7 @@ def benchmark_qp_solvers(
 
     def run_qpth_cpu(limit: int) -> tuple[float, float, float]:
         tf, tb = 0.0, 0.0
-        for pb, pt in zip(preds_np[:limit], batches_np[:limit]):
+        for pb, pt in zip(preds_np[:limit], batches_np[:limit], strict=True):
             ph = torch.tensor(pb, dtype=torch.float32, requires_grad=True)
             pt_t = torch.tensor(pt, dtype=torch.float32)
             t0 = time.perf_counter()
@@ -145,7 +150,9 @@ def benchmark_qp_solvers(
         },
         "osqp_kkt": res_osqp,
         "qpth_cpu": res_qpth_cpu,
-        "speedup_osqp_vs_qpth_cpu": float(res_qpth_cpu["total_epoch_s_mean"] / res_osqp["total_epoch_s_mean"]),
+        "speedup_osqp_vs_qpth_cpu": float(
+            res_qpth_cpu["total_epoch_s_mean"] / res_osqp["total_epoch_s_mean"]
+        ),
     }
 
     if torch.cuda.is_available():
@@ -154,7 +161,7 @@ def benchmark_qp_solvers(
 
         def run_qpth_cuda(limit: int) -> tuple[float, float, float]:
             tf, tb = 0.0, 0.0
-            for pb, pt in zip(preds_np[:limit], batches_np[:limit]):
+            for pb, pt in zip(preds_np[:limit], batches_np[:limit], strict=True):
                 ph = torch.tensor(pb, dtype=torch.float32, device=dev, requires_grad=True)
                 pt_t = torch.tensor(pt, dtype=torch.float32, device=dev)
                 torch.cuda.synchronize()
@@ -245,7 +252,7 @@ def benchmark_osqp_vs_cvxpylayers(
 
     def run_osqp() -> tuple[float, float]:
         tf, tb = 0.0, 0.0
-        for pb, pt in zip(preds_np, batches_np):
+        for pb, pt in zip(preds_np, batches_np, strict=True):
             ph = torch.tensor(pb, dtype=torch.float32, requires_grad=True)
             pt_t = torch.tensor(pt, dtype=torch.float32)
             t0 = time.perf_counter()
@@ -259,7 +266,7 @@ def benchmark_osqp_vs_cvxpylayers(
 
     def run_cvx(limit_batches: int) -> tuple[float, float]:
         tf, tb = 0.0, 0.0
-        for pb, pt in zip(preds_np[:limit_batches], batches_np[:limit_batches]):
+        for pb, pt in zip(preds_np[:limit_batches], batches_np[:limit_batches], strict=True):
             ph = torch.tensor(pb, dtype=torch.float32, requires_grad=True)
             pt_t = torch.tensor(pt, dtype=torch.float32)
             t0 = time.perf_counter()
@@ -295,7 +302,9 @@ def benchmark_osqp_vs_cvxpylayers(
         "agreement": {
             "max_u_diff": float(np.max(np.abs(u_osqp.detach().numpy() - u_cvx.detach().numpy()))),
             "max_grad_diff": float(np.max(np.abs(g_osqp - g_cvx))),
-            "frobenius_rel_grad_diff": float(np.linalg.norm(g_osqp - g_cvx) / (np.linalg.norm(g_cvx) + 1e-12)),
+            "frobenius_rel_grad_diff": float(
+                np.linalg.norm(g_osqp - g_cvx) / (np.linalg.norm(g_cvx) + 1e-12)
+            ),
         },
         "osqp_kkt": {
             "fwd_epoch_s_mean": float(np.mean(osqp_fwd)),

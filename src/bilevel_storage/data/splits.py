@@ -144,7 +144,7 @@ def prepare_multimarket_splits(
     pooled_val_x, pooled_val_ys, pooled_val_pr, pooled_val_m = [], [], [], []
     market_names = list(csv_paths.keys())
     market_scales: dict[int, tuple[float, float]] = {}
-    for m_idx, (m, sp) in enumerate(per_market.items()):
+    for m_idx, (_m, sp) in enumerate(per_market.items()):
         market_scales[m_idx] = (float(sp["price_mean"]), float(sp["price_std"]))
         xt, yst, prt, _ = sp["train"]
         xv, ysv, prv, _ = sp["val"]

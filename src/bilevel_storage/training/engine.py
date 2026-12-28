@@ -209,7 +209,9 @@ def train_mse_model(
     if device.type == "cuda":
         torch.cuda.synchronize()
     train_time_s = time.perf_counter() - t_start
-    peak_vram_mb = float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+    peak_vram_mb = (
+        float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+    )
 
     assert best_state is not None
     model.load_state_dict(best_state)
@@ -322,7 +324,12 @@ def train_bilevel_model(
         epoch_run = epoch
         model.train()
         for batch in loaders["train"]:
-            xb, yb, pb, ocb = batch[0].to(device), batch[1].to(device), batch[2].to(device), batch[3].to(device)
+            xb, yb, pb, ocb = (
+                batch[0].to(device),
+                batch[1].to(device),
+                batch[2].to(device),
+                batch[3].to(device),
+            )
             optimizer.zero_grad(set_to_none=True)
             y_hat = model(xb)
             p_hat = y_hat * price_std + price_mean
@@ -351,7 +358,9 @@ def train_bilevel_model(
     if device.type == "cuda":
         torch.cuda.synchronize()
     train_time_s = time.perf_counter() - t_start
-    peak_vram_mb = float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+    peak_vram_mb = (
+        float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+    )
 
     assert best_state is not None
     model.load_state_dict(best_state)
@@ -564,7 +573,12 @@ def train_conditioned_model(
         epoch_run = epoch
         model.train()
         for batch in loaders["train"]:
-            xb, yb, pb, mb = batch[0].to(device), batch[1].to(device), batch[2].to(device), batch[3].to(device)
+            xb, yb, pb, mb = (
+                batch[0].to(device),
+                batch[1].to(device),
+                batch[2].to(device),
+                batch[3].to(device),
+            )
             optimizer.zero_grad(set_to_none=True)
             y_hat = model(xb, market_id=mb)
             mse = F.mse_loss(y_hat, yb)
@@ -612,7 +626,9 @@ def train_conditioned_model(
     if device.type == "cuda":
         torch.cuda.synchronize()
     train_time_s = time.perf_counter() - t_start
-    peak_vram_mb = float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+    peak_vram_mb = (
+        float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+    )
 
     assert best_state is not None
     model.load_state_dict(best_state)
@@ -760,7 +776,12 @@ def train_exogenous_model(
         epoch_run = epoch
         model.train()
         for batch in loaders["train"]:
-            xp, zf, yb, pb = batch[0].to(device), batch[1].to(device), batch[2].to(device), batch[3].to(device)
+            xp, zf, yb, pb = (
+                batch[0].to(device),
+                batch[1].to(device),
+                batch[2].to(device),
+                batch[3].to(device),
+            )
             optimizer.zero_grad(set_to_none=True)
             y_hat = model(xp, zf)
             mse = F.mse_loss(y_hat, yb)
@@ -802,7 +823,9 @@ def train_exogenous_model(
     if device.type == "cuda":
         torch.cuda.synchronize()
     train_time_s = time.perf_counter() - t_start
-    peak_vram_mb = float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+    peak_vram_mb = (
+        float(torch.cuda.max_memory_allocated(device) / (1024 ** 2)) if device.type == "cuda" else 0.0
+    )
 
     assert best_state is not None
     model.load_state_dict(best_state)

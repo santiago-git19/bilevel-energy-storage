@@ -37,7 +37,9 @@ def build_model(
     if name == "dlinear":
         return DLinearForecaster(seq_len, n_features, horizon=horizon, dropout=dropout)
     if name in ("causalpatchtransformer", "patchtransformer", "transformer"):
-        return CausalPatchTransformer(seq_len, n_features, hidden_dim=hidden_dim, horizon=horizon, dropout=dropout)
+        return CausalPatchTransformer(
+            seq_len, n_features, hidden_dim=hidden_dim, horizon=horizon, dropout=dropout
+        )
     raise ValueError(f"Unknown architecture: {arch_name}")
 
 

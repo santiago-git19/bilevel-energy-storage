@@ -21,7 +21,7 @@ def run_rolling_mpc(
     At each day d:
       1. Solve the 48-hour QP initialized at the realized SoC s0 = s24[d-1].
       2. Execute the first 24 hours u_exec = u_48[:24].
-      3. Evaluate realized 24-hour operational cost (energy + quadratic wear/deviation) under p_true_48[d, :24].
+      3. Evaluate realized 24-hour operational cost (energy + quadratic wear) under p_true_48[d, :24].
       4. Carry s_next = s0 + sum(u_exec) cleanly to day d+1.
     """
     if p_pred_48.ndim != 2 or p_pred_48.shape[1] != 48:

@@ -48,8 +48,12 @@ def test_scaler_no_future_leakage(tmp_path: Path) -> None:
     _make_synthetic_hourly_csv(p1, n_days=40, price_shift_test=0.0)
     _make_synthetic_hourly_csv(p2, n_days=40, price_shift_test=5000.0)
 
-    sp1 = prepare_splits(p1, seq_len=24, max_seq_len=168, val_start_date="2018-07-01", test_start_date="2018-07-10")
-    sp2 = prepare_splits(p2, seq_len=24, max_seq_len=168, val_start_date="2018-07-01", test_start_date="2018-07-10")
+    sp1 = prepare_splits(
+        p1, seq_len=24, max_seq_len=168, val_start_date="2018-07-01", test_start_date="2018-07-10"
+    )
+    sp2 = prepare_splits(
+        p2, seq_len=24, max_seq_len=168, val_start_date="2018-07-01", test_start_date="2018-07-10"
+    )
 
     assert sp1["scaler_stats"] == sp2["scaler_stats"]
     assert np.allclose(sp1["train"][0], sp2["train"][0])
@@ -76,7 +80,9 @@ def test_all_models_forward_backward_and_causal_padding(arch: str) -> None:
 def test_transformer_causal_encoder_tokens() -> None:
     """Perturbing later lookback patches must not alter earlier causal encoder token states."""
     torch.manual_seed(0)
-    model = build_model("CausalPatchTransformer", seq_len=24, n_features=8, hidden_dim=32, horizon=24, dropout=0.0)
+    model = build_model(
+        "CausalPatchTransformer", seq_len=24, n_features=8, hidden_dim=32, horizon=24, dropout=0.0
+    )
     model.eval()
     x1 = torch.randn(2, 24, 8)
     x2 = x1.clone()
